@@ -2,6 +2,8 @@
 
 Better Counter adds **Fill** and **Undo** to the buyer's negotiation tablet in [Probably Stolen](https://store.steampowered.com/app/4348910/). The regular **Sell** button still completes the deal. Built against game 1.0.1.6.
 
+The mod's source code is available under the [MIT License](LICENSE). Game code and assets belong to their respective owners.
+
 ## Using the tablet
 
 1. Place anything you want to sell by hand, then press **Fill**. The mod keeps your placements and uses the remaining space and budget. Fill plans for the buyer's whole budget. When the plan needs more room than the counter has, the tablet says how many goods wait. Each time you sell a pass, the next one goes up by itself. You press **Sell** for every pass.

@@ -18,7 +18,7 @@ static class Checks
 {
     sealed class Goods(string id) : GameItem(id)
     {
-        public override void Destroy() { }
+        public override void Destroy() => parentInventory?.Expel(this);
         public override void Validate() { }
     }
     static void Check(bool ok, string test)
@@ -62,17 +62,23 @@ static class Checks
         var radio = Item("radio", 60, 3, 25);
         var fan = Item("fan", 60, 3);
         var stock = new[]{radio, box, lamp};
-        Check(Plan.Fill(stock, 100, 12, false, false).SequenceEqual(new[]{lamp,radio}), "Bulky first then heated to fill budget");
-        Check(Plan.Fill(stock.Append(fan), 100, 12, false, false).Last() == fan, "Clean wins a tie");
-        Check(Plan.Fill(stock, 100, 8, false, false).Single() == lamp, "Space matters");
-        Check(Plan.Fill(stock, 100, 12, false, true).Single() == lamp, "Single item buyer");
-        Check(Plan.Fill(stock, long.MaxValue, 12, false, false).SequenceEqual(new[]{lamp,radio}),
-            "Unbudgeted buyer still uses available counter space");
+        Check(Plan.Fill(stock, 100, false, false).SequenceEqual(new[]{lamp,radio}), "Bulky first then heated to fill budget");
+        Check(Plan.Fill(stock.Append(fan), 100, false, false).Last() == fan, "Clean wins a tie");
+        Check(Plan.Fill(stock, 100, false, true).Single() == lamp, "Single item buyer");
+        Check(Plan.Fill(stock, long.MaxValue, false, false).OrderBy(p => p.Price).SequenceEqual(new[]{lamp,box,radio}),
+            "An unbudgeted buyer takes everything, however many passes it needs");
         var many = Enumerable.Range(0,150).Select(n => Item("box",45,3)).Append(lamp).Append(radio);
-        Check(Plan.Fill(many,100,12,false,false).Sum(x => x.Price)==100,"More than 120 candidates still optimize the offer");
-        Check(Plan.Fill(new[]{lamp,Item("lamp",60,1),box},100,12,true,false).Last()==box, "Variety by identifier");
-        Check(Plan.Fill(new[]{lamp,box,Item("a",31,1),Item("b",29,1)},100,12,false,false).Sum(p=>p.Price)==100,
+        Check(Plan.Fill(many,100,false,false).Sum(x => x.Price)==100,"More than 120 candidates still optimize the offer");
+        Check(Plan.Fill(new[]{lamp,Item("lamp",60,1),box},100,true,false).Last()==box, "Variety by identifier");
+        Check(Plan.Fill(new[]{lamp,box,Item("a",31,1),Item("b",29,1)},100,false,false).Sum(p=>p.Price)==100,
             "Find a combination instead of taking 45 and stranding 15");
+        var crowbar = Item("crowbar", 86, 6);
+        var pack = Item("compacted_scrap_metal", 230, 9);
+        Check(Plan.Fill(new[]{crowbar,pack},234,false,false).Single()==pack,
+            "A bulky cheap item does not shut out a block that fills the budget");
+        Check(Plan.Fill(new[]{crowbar,pack},234,false,true).Single()==pack, "Nor for a single-item buyer");
+        Check(Plan.Fill(new[]{lamp,Item("gem",42,1)},50,false,false).Single()==lamp,
+            "Two credits are not worth seven blocks of storage");
         Check(Plan.Swaps(new[]{fan,box,Item("over",61,1)},60,box.Item).SequenceEqual(new[]{box,fan}),
             "Lower and equal prices at full budget, previous first, over-budget excluded");
     }
@@ -135,6 +141,263 @@ static class Checks
 
     static bool Quote(ref Func<GameItem,long> __result) { __result=i=>i.unitValue; return false; }
 
+    // A real block needs sprites and revalidates its tags through Unity. A part only has to
+    // share its block's shape, and the count can go straight into the tags the game reads.
+    static bool NewBlock(string id, ref GameItem __result)
+    {
+        __result = new Goods(id){ modifiedShape=new GridShapeBuilder(3,1).SetDataFill(1) };
+        __result.modifiedState.EnableTag("COMPACTED_MATERIAL_TAG").EnableTag("IS_OWNED_TAG");
+        return false;
+    }
+    static bool Units(GameItem block, int count)
+    {
+        block.modifiedState.GetTag("COMPACTED_MATERIAL_COUNT_INT").Enable().SetInt(count);
+        return false;
+    }
+
+    // Storage inside an item. Only the upward link exists without a content window, so the
+    // checks hand these grids to the offer as sources.
+    static Grid Inside(GameItem holder, int w)
+    {
+        var grid = Grid.Make(w,1);
+        grid.AddParent(holder);
+        return grid;
+    }
+
+    static StoreClient Buyer(int budget)
+    {
+        var buyer=new StoreClient {useClientBudget=true};
+        buyer.OverrideBudget(budget);
+        buyer.clientBuyingTagList.Add("ALL_TYPE");
+        return buyer;
+    }
+
+    // Containers and machine outputs supply stock. Pins and machine internals keep theirs.
+    static void Sources(EmporiumEntry entry)
+    {
+        var stock=Grid.Make(8,1);
+        var counter=Grid.Make(8,1);
+        var bag=stock.Put("bag",500,0,2);
+        var pocket=Inside(bag,2);
+        var loose=pocket.Put("bulb",30,0,1);
+        var machine=stock.Put("recycler",500,2,2);
+        machine.itemTypes.Add("MACHINE");
+        var hopper=Inside(machine,2);
+        var input=hopper.Put("junk",30,0,1);
+        var offer=new Offer(Buyer(100),counter,stock,i=>i.unitValue,()=>new[]{pocket,hopper});
+        offer.Fill();
+        Check(loose.parentInventory==counter && input.parentInventory!=counter && bag.parentInventory==stock,
+            "Fill takes goods out of a container and leaves machine internals");
+        offer.Undo();
+        bag.modifiedState.EnableTag("PINNED_TAG");
+        offer.Fill();
+        Check(loose.parentInventory==counter && bag.parentInventory==stock, "A pin protects the container, not the goods inside");
+        offer.Undo();
+        bag.modifiedState.DisableTag("PINNED_TAG").EnableTag("LOCKED_TAG");
+        offer.Fill();
+        Check(counter.childItems.Count==0, "A locked container keeps its contents");
+        bag.modifiedState.DisableTag("LOCKED_TAG").EnableTag("IS_OWNED_TAG").EnableTag("LOCKED_CONTAINER_TAG").GetTag("LOCK_STATUS").SetBool(true);
+        offer.Fill();
+        Check(counter.childItems.Count==0, "So does a security box while its lock is engaged");
+        bag.modifiedState.GetTag("LOCK_STATUS").SetBool(false);
+        offer.Fill();
+        Check(loose.parentInventory==counter, "An opened lock releases the goods");
+        offer.Undo();
+        bag.modifiedState.DisableTag("LOCKED_CONTAINER_TAG");
+
+        var display=Grid.Make(4,1);
+        var shown=display.Put("vase",40,0,1);
+        bool allowed=false;
+        offer=new Offer(Buyer(100),counter,stock,i=>i.unitValue,()=>allowed ? new[]{display} : new GameGridInventory[0]);
+        offer.Fill();
+        Check(shown.parentInventory==display, "The display case is left alone while its setting is off");
+        allowed=true;
+        offer.Fill();
+        Check(shown.parentInventory==counter, "The same offer uses the display case once the setting is on");
+        offer.Undo();
+        var spare=stock.Put("spare",35,5,1);
+        offer=new Offer(Buyer(40),counter,stock,i=>i.unitValue,()=>new[]{display},i=>i==shown ? 1 : 0);
+        offer.Fill();
+        Check(spare.parentInventory==counter && shown.parentInventory==display,
+            "Goods on display wait behind other stock, even for a lower total");
+        offer.Undo();
+        stock.Expel(spare);
+        offer=new Offer(Buyer(100),counter,stock,i=>i.unitValue,()=>new[]{display});
+        offer.Fill();
+        offer.Undo();
+        Check(shown.parentInventory==display && shown.modifiedShape.minX==0, "Undo returns goods to the display case");
+
+        // An output grid refuses anything the player puts in, so Undo falls back to main storage.
+        var output=Grid.Make(2,1);
+        var made=output.Put("spool",20,0,1);
+        output.mayInventoryAddItemFunc=(_,_)=>false;
+        entry.invElement=stock;
+        offer=new Offer(Buyer(100),counter,stock,i=>i.unitValue,()=>new[]{output});
+        offer.Fill();
+        Check(made.parentInventory==counter, "Fill takes a machine's output");
+        offer.Undo();
+        Check(made.parentInventory==stock && counter.childItems.Count==0, "Undo puts machine output in main storage");
+        entry.invElement=null;
+    }
+
+    // Free squares on both sides of a fixture. Shapes decide what fits, not the square count.
+    static void Packing()
+    {
+        var stock=Grid.Make(12,1);
+        var counter=Grid.Make(7,1);
+        counter.Put("till",0,3,1).modifiedState.DisableTag("IS_OWNED_TAG");
+        var wide=stock.Put("wide",80,0,4);
+        var a=stock.Put("a",45,4,3);
+        var b=stock.Put("b",45,7,3);
+        var c=stock.Put("c",20,10,2);
+        var first=Place.Find(a,counter);
+        var second=Place.Find(b,counter,reserved:new List<GridShape>{first.Shape});
+        Check(first.Shape.minX==0 && second.Shape.minX==4, "A promised spot is not offered twice");
+        var buyer=Buyer(200);
+        var offer=new Offer(buyer,counter,stock,i=>i.unitValue);
+        offer.Fill();
+        Check(wide.parentInventory==stock && a.parentInventory==counter && b.parentInventory==counter &&
+            c.parentInventory==stock && !a.modifiedShape.Intersects(b.modifiedShape) &&
+            offer.Waiting==1 && offer.WaitingCredits==20,
+            "The plan covers the whole budget. The first pass holds what fits and the rest waits");
+        offer.Fill();
+        Check(counter.childItems.Count==3 && c.parentInventory==stock && offer.Waiting==1,
+            "Fill again before selling changes nothing");
+        // The buyer takes the pass and keeps the rest of the budget.
+        foreach (var sold in new[]{a,b})
+        {
+            counter.Expel(sold);
+            sold.modifiedState.DisableTag("IS_OWNED_TAG");
+        }
+        buyer.OverrideBudget(110);
+        offer.Settle();
+        Check(!offer.CanUndo, "A sold pass leaves nothing to undo");
+        offer.Fill();
+        Check(c.parentInventory==counter && wide.parentInventory==stock && offer.Waiting==0,
+            "After the sale the next Fill brings the goods that waited");
+        offer.Undo();
+        Check(counter.childItems.Count==1 && c.modifiedShape.minX==10, "Undo returns the second pass");
+
+        // The favorite type goes first, even for fewer credits. No favorite keeps the usual plan.
+        var shelf=Grid.Make(4,1);
+        var desk=Grid.Make(6,1);
+        var tool=shelf.Put("tool",45,0,2);
+        var ore=shelf.Put("ore",40,2,2);
+        new Offer(Buyer(50),desk,shelf,i=>i.unitValue).Fill();
+        Check(tool.parentInventory==desk && ore.parentInventory==shelf, "With no favorite the higher total wins");
+        desk.Expel(tool);
+        shelf.UncheckedAccept(tool);
+        new Offer(Buyer(50),desk,shelf,i=>i.unitValue,rank:i=>i==ore ? 0 : 1).Fill();
+        Check(ore.parentInventory==desk && tool.parentInventory==shelf, "A favorite type is sold first");
+        desk.Expel(ore);
+        shelf.UncheckedAccept(ore);
+        new Offer(Buyer(100),desk,shelf,i=>i.unitValue,rank:i=>i==tool ? 0 : 1).Fill();
+        Check(tool.parentInventory==desk && ore.parentInventory==desk && tool.modifiedShape.minX<ore.modifiedShape.minX,
+            "The next type gets what the favorite leaves");
+    }
+
+    // A household buyer can take all three goods, but the box cutter suits more future buyers.
+    static void FewerTags()
+    {
+        var stock=Grid.Make(8,1);
+        var counter=Grid.Make(4,1);
+        var cutter=stock.Put("box_cutter",28,0,4);
+        var paste=stock.Put("toothpaste",17,4,3);
+        cutter.itemTypes.AddRange(new[]{"WEAPON","MELEE_WEAPON","TOOL","HOUSEHOLD_GOOD"});
+        paste.itemTypes.Add("HOUSEHOLD_GOOD");
+        cutter.modifiedState.EnableTag("HOUSEHOLD_GOOD");
+        paste.modifiedState.EnableTag("HOUSEHOLD_GOOD").EnableTag("manufacturer");
+        var buyer=Buyer(28);
+        buyer.clientBuyingTagList.Clear();
+        buyer.clientBuyingTagList.Add("HOUSEHOLD_GOOD");
+        var offer=new Offer(buyer,counter,stock,i=>i.unitValue);
+        offer.Fill();
+        Check(counter.childItems.Single()==paste && offer.Waiting==0,
+            "One-tag toothpaste at 17 beats a four-tag box cutter at the full 28");
+        offer.Undo();
+
+        var tablet=stock.Put("water_tablet",8,7,1);
+        tablet.itemTypes.AddRange(new[]{"HOUSEHOLD_GOOD","WATER_PURIFICATION_SUPPLY"});
+        tablet.modifiedState.EnableTag("HOUSEHOLD_GOOD");
+        offer.Fill();
+        Check(counter.childItems.SequenceEqual(new[]{paste,tablet}) && cutter.parentInventory==stock,
+            "Remaining credits go to the two-tag tablet");
+        offer.Undo();
+
+        buyer.OverrideBudget(53);
+        offer.Fill();
+        Check(counter.childItems.SequenceEqual(new[]{paste,tablet}) && offer.WaitingCredits==28,
+            "The bulkier four-tag item waits for the next pass");
+        offer.Undo();
+        buyer.clientBuyingTagList.Add("TOOL");
+        cutter.modifiedState.EnableTag("TOOL");
+        new Offer(buyer,counter,stock,i=>i.unitValue,rank:i=>i.IsTag("TOOL") ? 0 : 1).Fill();
+        Check(counter.childItems.Single()==cutter, "An explicit tool preference overrides tag count");
+    }
+
+    // Part of a block covers the budget a whole block would exceed. Undo merges it back.
+    static void Parts(Harmony hooks)
+    {
+        hooks.Patch(AccessTools.Method(typeof(Block),"Create"),prefix:new HarmonyMethod(typeof(Checks),nameof(NewBlock)));
+        hooks.Patch(AccessTools.Method(typeof(Block),"SetCount"),prefix:new HarmonyMethod(typeof(Checks),nameof(Units)));
+        var stock=Grid.Make(6,1);
+        var counter=Grid.Make(8,1);
+        var tool=Grid.Make(6,1);
+        Goods Pack(Grid grid,int x,int units,int value)
+        {
+            var block=grid.Put("compacted_scrap_metal",value,x,3);
+            block.modifiedState.EnableTag("COMPACTED_MATERIAL_TAG").GetTag("COMPACTED_MATERIAL_COUNT_INT").Enable().SetInt(units);
+            return block;
+        }
+        var block=Pack(tool,0,20,240);
+        var lamp=stock.Put("lamp",40,0,2);
+        var buyer=Buyer(100);
+        var offer=new Offer(buyer,counter,stock,i=>i.unitValue,()=>new[]{tool});
+        offer.Fill();
+        var part=counter.childItems.Single(i=>i!=lamp);
+        Check(lamp.parentInventory==counter && Block.Count(part)==5 && part.unitValue==60 &&
+            block.parentInventory==tool && Block.Count(block)==15 && block.unitValue==180,
+            "Whole items first, then five of twenty units reach the budget exactly");
+        offer.Fill();
+        Check(counter.childItems.Count==2 && Block.Count(block)==15, "A full offer takes nothing more");
+        offer.Undo();
+        Check(counter.childItems.Count==0 && Block.Count(block)==20 && block.unitValue==240 && lamp.parentInventory==stock,
+            "Undo merges the part back into its block");
+
+        // The quote is one credit high for the part, so the first try lands over budget.
+        offer=new Offer(buyer,counter,stock,i=>i.unitValue+(i==block||i==lamp ? 0 : 1),()=>new[]{tool});
+        offer.Fill();
+        part=counter.childItems.Single(i=>i!=lamp);
+        Check(Block.Count(part)==4 && Block.Count(block)==16 && part.unitValue+block.unitValue==240,
+            "An over-budget part goes back and one unit fewer is offered");
+        offer.Undo();
+
+        // Another full block arrived while the part was out. The part returns as its own block.
+        offer=new Offer(buyer,counter,stock,i=>i.unitValue,()=>new[]{tool});
+        offer.Fill();
+        part=counter.childItems.Single(i=>i!=lamp);
+        block.unitValue=240;
+        block.modifiedState.GetTag("COMPACTED_MATERIAL_COUNT_INT").SetInt(20);
+        offer.Undo();
+        Check(part.parentInventory==tool && Block.Count(part)==5 && Block.Count(block)==20 && counter.childItems.Count==0,
+            "A part that no longer fits its block returns beside it");
+        tool.Expel(part);
+
+        block.modifiedState.EnableTag("STOLEN_TAG");
+        offer=new Offer(buyer,counter,stock,i=>i.unitValue,()=>new[]{tool});
+        offer.Fill();
+        Check(counter.childItems.Single()==lamp && Block.Count(block)==20, "A stolen block stays whole");
+        offer.Undo();
+        block.modifiedState.DisableTag("STOLEN_TAG");
+
+        buyer.isMultiBuyDisabled=true;
+        offer=new Offer(buyer,counter,stock,i=>i.unitValue,()=>new[]{tool});
+        offer.Fill();
+        Check(counter.childItems.Single()==lamp, "A single-item buyer gets no part on top");
+        offer.Undo();
+        buyer.isMultiBuyDisabled=false;
+    }
+
     // Run a complete counter session against the installed game without launching the Unity player.
     static void CounterFlow()
     {
@@ -191,5 +454,9 @@ static class Checks
         offer.Undo();
         Check(counter.childItems.Count==0 && lamp.parentInventory==stock && blocker.modifiedShape.minX==0 &&
             !lamp.modifiedShape.Intersects(blocker.modifiedShape), "Undo uses a free spot on the same tab when the original is occupied");
+        Sources(entry);
+        Packing();
+        FewerTags();
+        Parts(hooks);
     }
 }

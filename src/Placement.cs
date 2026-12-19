@@ -25,14 +25,19 @@ internal sealed class Place
     }
 
     // Check prospective swaps without picking up either item or firing counter callbacks.
-    internal static Place Find(GameItem item, GameGridInventory grid, GameItem leaving = null, Place preferred = null)
+    // Reserved shapes are spots already promised to items that have not moved yet. Vacating
+    // items are about to leave the grid, like goods a buyer is taking, so their squares count as free.
+    internal static Place Find(GameItem item, GameGridInventory grid, GameItem leaving = null, Place preferred = null,
+        List<GridShape> reserved = null, List<GameItem> vacating = null)
     {
         if (!grid.MayHaveValidInventorySlot(item) || !item.MayRemove() || item.MaxNumRemove() < item.unitCount)
             return null;
         var ignored = new List<GameItem>();
         if (leaving?.parentInventory == grid) ignored.Add(leaving);
+        if (vacating != null) ignored.AddRange(vacating);
         bool Fits(GridShape shape)
         {
+            if (reserved != null && reserved.Exists(taken => shape.Intersects(taken))) return false;
             if (!grid.CheckShapePlacement(item, shape, ignored)) return false;
             var slot = new SlotMarker { item = item, inventory = grid, itemGridShape = shape };
             return item.MaxNumAdd(slot) >= item.unitCount &&
@@ -61,16 +66,64 @@ internal sealed class Place
     }
 }
 
+// A compacted block holds up to 20 interchangeable units. Its count sits in a tag and unitValue
+// covers the whole block, so Split and Merge use the same arithmetic as the game's own merge.
+internal static class Block
+{
+    internal static int Count(GameItem block) => MaterialCompactorHelper.GetCount(block);
+
+    // The game never mixes stolen and clean units, so a stolen block stays whole.
+    internal static bool Divisible(GameItem item) => MaterialCompactorHelper.KindOfCompacted(item) != null &&
+        Count(item) > 1 && !StolenHelper.IsStolenItem(item);
+
+    private static void SetCount(GameItem block, int count) =>
+        block.ModifyTag(MaterialCompactorHelper.COMPACTED_COUNT_INT, state => state.Enable().SetInt(count));
+
+    private static GameItem Create(string id)
+    {
+        var block = DirectoryMaster.Item(id);
+        GeneralHelper.SetItemOwned(block);
+        return block;
+    }
+
+    // Take units out as a new block that is not in any inventory yet. Leave at least one behind.
+    internal static GameItem Split(GameItem block, int units)
+    {
+        int count = Count(block);
+        long value = block.unitValue / count * units;
+        var part = Create(block.identifier);
+        part.unitValue = value;
+        SetCount(part, units);
+        block.unitValue -= value;
+        SetCount(block, count - units);
+        return part;
+    }
+
+    // Put a whole part back. False when the block was sold or used up, or lacks room for all of it.
+    internal static bool Merge(GameItem part, GameItem block)
+    {
+        int count = Count(block), units = Count(part);
+        if (block.parentInventory == null || block.identifier != part.identifier || !GeneralHelper.IsItemOwned(block) ||
+            StolenHelper.IsStolenItem(block) || count + units > MaterialCompactorHelper.MAX_STACK) return false;
+        block.unitValue += part.unitValue;
+        SetCount(block, count + units);
+        part.Destroy();
+        return true;
+    }
+}
+
 // A fill move or a one-for-one exchange. The inverse uses the very same code as the forward move.
+// A move with a Source offers part of that block. Create it once the part is on the counter.
 internal sealed class Move
 {
-    internal readonly GameItem Incoming, Outgoing;
+    internal readonly GameItem Incoming, Outgoing, Source;
     internal readonly Place From, To, OldCounter, ReturnTo;
 
-    internal Move(GameItem incoming, Place to, GameItem outgoing = null, Place returnTo = null)
+    internal Move(GameItem incoming, Place to, GameItem outgoing = null, Place returnTo = null, GameItem source = null)
     {
         Incoming = incoming;
-        From = Place.Of(incoming);
+        Source = source;
+        From = Place.Of(source ?? incoming);
         To = to;
         Outgoing = outgoing;
         OldCounter = outgoing == null ? null : Place.Of(outgoing);
@@ -88,8 +141,14 @@ internal sealed class Move
         // alone and return this item elsewhere on its original storage tab.
         if (Outgoing == null)
         {
+            if (undo && Source != null && Block.Merge(Incoming, Source)) return true;
             if (b.Accept(Incoming)) return true;
-            return undo && a.Contains(Incoming) && Place.Find(Incoming, b.Grid)?.Accept(Incoming) == true;
+            if (!undo || !a.Contains(Incoming)) return false;
+            if (Place.Find(Incoming, b.Grid)?.Accept(Incoming) == true) return true;
+            // A machine output never takes goods back. Use main storage, as the player would by hand.
+            var storage = EmporiumEntry.Instance.invElement;
+            return storage != null && !b.Grid.MayHaveValidInventorySlot(Incoming) &&
+                Place.Find(Incoming, storage)?.Accept(Incoming) == true;
         }
         var c = undo ? ReturnTo : OldCounter;
         var d = undo ? OldCounter : ReturnTo;

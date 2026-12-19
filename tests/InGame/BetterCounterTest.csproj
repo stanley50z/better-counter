@@ -7,7 +7,7 @@
     <Managed>$(GameDir)/Probably Stolen_Data/Managed</Managed>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="Assembly-CSharp;UnityEngine;UnityEngine.CoreModule;UnityEngine.UI;UnityEngine.UIModule;Unity.TextMeshPro;UnityEngine.TextRenderingModule">
+    <Reference Include="Assembly-CSharp;UnityEngine;UnityEngine.CoreModule;UnityEngine.UI;UnityEngine.UIModule;Unity.TextMeshPro;UnityEngine.TextRenderingModule;UnityEngine.ScreenCaptureModule;0Harmony">
       <HintPath>$(Managed)/%(Identity).dll</HintPath>
       <Private>false</Private>
     </Reference>

@@ -4,7 +4,7 @@
   <Name>Better Counter</Name>
   <Author>stanley50z</Author>
   <ModVersion>1.0.0</ModVersion>
-  <Description>Fill the sales counter from storage, compare replacements on the negotiation tablet and undo moves before selling. Prioritizes clearing storage. May offer stolen goods to non-security buyers. Never automatically completes a sale. Item locations persist normally.</Description>
+  <Description>Fill the sales counter from storage, containers, machine outputs and packing tools, compare replacements on the negotiation tablet and undo moves before selling. Plans for the buyer's whole budget and fills the counter in passes. Click the tablet's type chips to choose which types sell first. Optionally draws from the display case. Favors clearing storage when it costs few credits. May offer part of a compacted block to match a budget. May offer stolen goods to non-security buyers. Never automatically completes a sale. Item locations persist normally.</Description>
   <GameVersions><Version>1.0.1</Version></GameVersions>
   <Prerequisites />
   <Assemblies><Assembly>BetterCounter.dll</Assembly></Assemblies>

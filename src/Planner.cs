@@ -26,61 +26,75 @@ internal sealed class Plan
 {
     internal readonly Pick Pick;
     internal readonly Plan Prior;
-    internal readonly int Heat;
+    internal readonly int Cells, Heat;
 
     private Plan(Pick pick = null, Plan prior = null)
     {
         Pick = pick;
         Prior = prior;
+        Cells = (pick?.Cells ?? 0) + (prior?.Cells ?? 0);
         Heat = (pick?.Heat ?? 0) + (prior?.Heat ?? 0);
     }
 
-    // Take the lowest price per occupied block first. For the space left, find
-    // the highest payable total, preferring cooler goods at the same total.
-    internal static List<Pick> Fill(IEnumerable<Pick> choices, long budget, int space, bool variety, bool single)
+    // Plan for the buyer's whole budget. The counter is not a limit here: a buyer stays after a
+    // sale, so goods that do not fit at once go up in a later pass.
+    //
+    // Weigh two plans. The storage-first plan starts with the lowest price per occupied block and
+    // spends the rest for the highest total. The open plan is the highest total with no forced
+    // start. Storage-first wins unless it gives up more credits than the extra blocks it clears
+    // are worth, pricing a block at what that first pick earns per block. A bulky cheap item still
+    // leads when the totals are close, but it can no longer shut out most of a buyer's budget.
+    internal static List<Pick> Fill(IEnumerable<Pick> choices, long budget, bool variety, bool single)
     {
-        var sorted = choices.Where(p => p.Cells <= space && p.Price <= budget)
+        var sorted = choices.Where(p => p.Price <= budget)
             .OrderBy(p => (decimal)p.Price / p.Cells).ThenBy(p => p.Heat).ThenByDescending(p => p.Price).ToList();
         if (sorted.Count == 0) return sorted;
         var first = sorted[0];
-        var result = new List<Pick> { first };
-        if (single) return result;
-        budget -= first.Price;
-        space -= first.Cells;
-        var rest = sorted.Skip(1).Where(p => p.Cells <= space && p.Price <= budget &&
-            (!variety || p.Item.identifier != first.Item.identifier)).ToList();
+        var led = new List<Pick> { first };
+        List<Pick> open;
+        if (single)
+            open = sorted.OrderByDescending(p => p.Price).ThenByDescending(p => p.Cells).ThenBy(p => p.Heat).Take(1).ToList();
+        else
+        {
+            led.AddRange(Best(sorted.Skip(1).Where(p => !variety || p.Item.identifier != first.Item.identifier),
+                budget - first.Price, variety));
+            open = Best(sorted, budget, variety);
+        }
+        long lost = open.Sum(p => p.Price) - led.Sum(p => p.Price);
+        int cleared = led.Sum(p => p.Cells) - open.Sum(p => p.Cells);
+        return lost * first.Cells <= cleared * first.Price ? led : open;
+    }
+
+    private static bool Better(Plan next, Plan old) =>
+        old == null || next.Cells > old.Cells || (next.Cells == old.Cells && next.Heat < old.Heat);
+
+    // The highest payable total. Ties favor more occupied blocks, then cooler goods.
+    private static List<Pick> Best(IEnumerable<Pick> choices, long budget, bool variety)
+    {
+        var result = new List<Pick>();
+        var rest = choices.Where(p => p.Price <= budget).ToList();
         if (rest.Count == 0) return result;
         // Candidates of the same type compete for a single place for variety buyers.
-        var groups = rest.GroupBy(p => variety ? (object)p.Item.identifier : p);
-        // Visit occupied sizes backwards so a group cannot contribute twice. With no
-        // binding budget only the highest-paying plan for each size can win.
-        bool constrained = rest.Sum(p => p.Price) > budget;
-        var plans = Enumerable.Range(0, space + 1).Select(_ => new Dictionary<long, Plan>()).ToArray();
-        plans[0][0] = new Plan();
+        var groups = rest.GroupBy(p => variety ? (object)p.Item.identifier : p).ToList();
+        // A buyer who can pay for everything needs no search.
+        if (groups.Sum(g => g.Max(p => p.Price)) <= budget)
+            return groups.Select(g => g.OrderByDescending(p => p.Price).ThenByDescending(p => p.Cells)
+                .ThenBy(p => p.Heat).First()).ToList();
+        // One entry per reachable total. Read each round from a copy so a group adds one pick at most.
+        var plans = new Dictionary<long, Plan> { [0] = new Plan() };
         foreach (var group in groups)
-        for (int used = space - 1; used >= 0; used--)
         {
-            if (plans[used].Count == 0) continue;
+            var before = plans.ToList();
             foreach (var pick in group)
+            foreach (var pair in before)
             {
-                if (used + pick.Cells > space) continue;
-                var dest = plans[used + pick.Cells];
-                foreach (var pair in plans[used])
-                {
-                    long price = pair.Key + pick.Price;
-                    if (price > budget) continue;
-                    if (!constrained && dest.Count > 0)
-                    {
-                        long bestPrice = dest.Keys.First();
-                        if (bestPrice > price) continue;
-                        if (bestPrice < price) dest.Clear();
-                    }
-                    if (!dest.TryGetValue(price, out var old) || old.Heat > pair.Value.Heat + pick.Heat)
-                        dest[price] = new Plan(pick, pair.Value);
-                }
+                long price = pair.Key + pick.Price;
+                if (price > budget) continue;
+                var next = new Plan(pick, pair.Value);
+                if (Better(next, plans.TryGetValue(price, out var old) ? old : null)) plans[price] = next;
             }
         }
-        var best = plans.Reverse().SelectMany(p => p).OrderByDescending(p => p.Key).First().Value;
+        var best = plans[plans.Keys.Max()];
         for (; best.Pick != null; best = best.Prior) result.Add(best.Pick);
         return result;
     }

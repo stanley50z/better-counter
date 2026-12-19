@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
@@ -60,7 +61,8 @@ def main():
     results = WORK / "results.txt"
     if results.exists():
         results.rename(backup / results.name)
-    trigger = WORK / "run.flag"
+    # --demo stages the Workshop scenes and saves captures under shots/ instead of running the checks.
+    trigger = WORK / ("demo.flag" if "--demo" in sys.argv else "run.flag")
     trigger.touch(exist_ok=False)
     try:
         # Steam can relaunch the executable in another process. Keep the trigger

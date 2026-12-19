@@ -2,6 +2,8 @@
 
 Better Counter adds **Fill** and **Undo** to the buyer's negotiation tablet in [Probably Stolen](https://store.steampowered.com/app/4348910/). The regular **Sell** button still completes the deal. Built against game 1.0.1.6.
 
+[Subscribe on Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3858717094), enable **Better Counter** in the Mods menu and restart the game.
+
 The mod's source code is available under the [MIT License](LICENSE). Game code and assets belong to their respective owners.
 
 ## Using the tablet
@@ -50,7 +52,7 @@ dotnet run --project tests -c Release
 
 The build installs the DLL and manifest to `Mods/BetterCounter`. Enable **Better Counter** in Mods and restart. The checks use the installed scanner, inventory and slot code. They replace scene callbacks and prices with controlled test values.
 
-For a disposable in-game test, build `dotnet build tests/InGame -c Release`. Activate **Better Counter Tests (dev only)** alongside Better Counter and quit. The fixture requires file access to remove its own new slot and restore save-index counters. Run `python tests/run_e2e.py` on Windows. The one-shot test exercises Fill, heated replacement, reversal at full budget, Undo, security and Sell. A second buyer then checks a bag, a recycler's output and input, the display case switch and part of a block from a packing tool in a grid outside storage. A third buyer clicks the type chips, and a fourth buys more than the counter holds in two passes, the second going up by itself. The run leaves a picture of the chips in `ModData/better_counter_test/chips.png`. It quits and compares every pre-existing save and the index. Leave the fixture disabled for ordinary play. Only the main mod belongs in a release.
+For a disposable in-game test, build `dotnet build tests/InGame -c Release`. Activate **Better Counter Tests (dev only)** alongside Better Counter and quit. The fixture requires file access to remove its own new slot and restore save-index counters. Run `python tests/run_e2e.py` on Windows. The one-shot test exercises Fill, heated replacement, reversal at full budget, Undo, security and Sell. A second buyer then checks a bag, a recycler's output and input, the display case switch and part of a block from a packing tool in a grid outside storage. A third buyer clicks the type chips, and a fourth buys more than the counter holds in two passes, the second going up by itself. The run leaves a picture of the chips in `ModData/better_counter_test/chips.png`. It quits and compares every pre-existing save and the index. `python tests/run_e2e.py --demo` stages scenes for the [Workshop pictures](docs/workshop/page.md) instead and saves full-screen captures under `ModData/better_counter_test/shots`. Leave the fixture disabled for ordinary play. Only the main mod belongs in a release.
 
 ## Diagnostics
 

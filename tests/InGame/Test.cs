@@ -17,15 +17,18 @@ public sealed class Test : IMod
     public void OnEnable() => ModHook.OnModAssetsLoaded += Ready;
     public void OnDisable() => ModHook.OnModAssetsLoaded -= Ready;
 
+    // run.flag starts the checks. demo.flag stages scenes for the Workshop pictures instead.
     private void Ready(LoadedMod mod)
     {
-        if (mod.Manifest.ID != Id || !ModHelper.ModDataFileExists(Id, "run.flag")) return;
-        if (!ModHelper.DeleteModDataFile(Id, "run.flag")) return;
-        ModHelper.StartCoroutine(Id, Run());
+        if (mod.Manifest.ID != Id) return;
+        bool demo = ModHelper.ModDataFileExists(Id, "demo.flag");
+        string flag = demo ? "demo.flag" : "run.flag";
+        if (!ModHelper.ModDataFileExists(Id, flag) || !ModHelper.DeleteModDataFile(Id, flag)) return;
+        ModHelper.StartCoroutine(Id, Run(demo));
     }
 
     // Start a new slot using the same controls as the main menu. Never load a player's run.
-    private IEnumerator Run()
+    private IEnumerator Run(bool demo)
     {
         Application.runInBackground = true;
         while (MainMenuUIController.Instance == null || NewGameData.Instance == null) yield return null;
@@ -50,8 +53,9 @@ public sealed class Test : IMod
             NegociationUIManager.Instance?.uiObject == null) yield return null;
         int slot = PlayerStore.Instance.saveSlotId;
         if (active.Contains(slot)) { Finish("FAIL unexpected existing slot"); yield break; }
-        string result = "PASS Fill, heated swap, full-budget reversal, Undo, native Sell, extra sources, part of a block and type chips";
-        var steps = Scenario();
+        string result = demo ? "PASS demo pictures saved"
+            : "PASS Fill, heated swap, full-budget reversal, Undo, native Sell, extra sources, part of a block and type chips";
+        var steps = demo ? Demo() : Scenario();
         while (true)
         {
             try
@@ -68,6 +72,170 @@ public sealed class Test : IMod
         SaveFiles.IndexSave("totalRunCount", count);
         SaveFiles.IndexSave("totalPlayTimeSeconds", played);
         Finish(result + "\nRemoved test slot " + slot);
+    }
+
+    // Stage one scene per Workshop picture in a lit, emptied shop and save full-screen captures to
+    // ModData/better_counter_test/shots. Prices are the game's own.
+    private static IEnumerator Demo()
+    {
+        var store = PlayerStore.Instance;
+        var entry = EmporiumEntry.Instance;
+        var ui = NegociationUIManager.Instance;
+        var storage = entry.invElement;
+        var counter = entry.backInvinvElement;
+        var frame = ModReflect.Get<NegotiationTabletFrame>(ui, "frame");
+        StoreShutterButton.Instance.ForceImmediateOpen();
+        StoreUIManager.Instance.controlHintOverlay.SetActive(false);
+        // The smaller tablet leaves the whole counter in view.
+        store.storeUIZoomLevels[NegociationUIManager.STORE_UI_IDENTIFIER] = 3;
+        // Stand a customer at the window. The pictures work without one, so a failure here is fine.
+        try
+        {
+            var customer = StoreUIManager.Instance.clientGameObject;
+            StoreUIManager.Instance.clientGameObjectParent.SetActive(true);
+            customer.gameObject.SetActive(true);
+            customer.image.sprite = SpriteDict.Instance.ShowClientSprite(SpriteDict.GetRandomLowerLevelSpriteName());
+            customer.image.color = Color.white;
+            customer.image.enabled = true;
+        }
+        catch (Exception) { }
+        foreach (var item in storage.childItems.ToList()) item.Destroy();
+        ModHelper.WriteModDataFileText(Id, "shots/about.txt", "Full-screen captures for the Workshop pictures.");
+        yield return new WaitForSeconds(4f);
+
+        IEnumerator Shot(string name)
+        {
+            yield return null;
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(Application.persistentDataPath, "ModData", Id, "shots", name + ".png"));
+            yield return null;
+            yield return null;
+        }
+        StoreClient Buyer(int budget, params string[] types)
+        {
+            var client = new StoreClient { clientIntent = StoreClient.ClientIntent.BUY, displayName = "下层区居民",
+                identifier = "counterDemo", isIntroduced = true, acceptRetailMarkup = false };
+            client.SetBudget(budget);
+            client.clientBuyingTagList.AddRange(types);
+            store.currentClientInstance = StoreClientInstance.CreateClientInstance(client);
+            return client;
+        }
+        var goods = new List<GameItem>();
+        GameItem Add(string id, GameGridInventory grid = null)
+        {
+            var item = DirectoryMaster.Item(id);
+            grid ??= storage;
+            var rule = grid.mayInventoryAddItemFunc;
+            grid.mayInventoryAddItemFunc = null;
+            int left = GraphUtils.TryAcceptOnce(grid, item);
+            grid.mayInventoryAddItemFunc = rule;
+            if (left != 0) throw new Exception("Could not place " + id);
+            goods.Add(item);
+            return item;
+        }
+        void Many(string id, int count) { for (int i = 0; i < count; i++) Add(id); }
+        void Clear()
+        {
+            foreach (var item in goods) if (item is GameItemElement element && !element.IsDestroyed()) item.Destroy();
+            goods.Clear();
+        }
+        void Click(string label) => frame.buttonHost.GetComponentsInChildren<TabletButton>()
+            .Single(b => b.label.text == label).button.onClick.Invoke();
+        Button Chip(string type) => frame.infoHost.GetComponentsInChildren<Button>().Single(b =>
+            b.GetComponentInChildren<TextMeshProUGUI>().text.Contains(TypeHelper.GetTypeDisplayName(type)));
+
+        var setting = (ConfigEntry<string>)ModConfig.Find("better_counter").Get("type_order");
+        string before = setting.Value;
+        try
+        {
+            setting.Set("");
+            // 01 and 04: one Fill inside the budget, then the swap list for one item.
+            Buyer(200, "MATERIAL", "TOOL", "HOUSEHOLD_GOOD");
+            Many("scrap_metal", 3);
+            Many("wire", 2);
+            Many("common_electronic", 2);
+            foreach (string id in new[] { "screwdriver", "wire_cutter", "crowbar", "toothpaste", "toilet_paper", "box_cutter" }) Add(id);
+            ui.OpenUI();
+            yield return null;
+            yield return Shot("01-before");
+            Click("Fill");
+            yield return null;
+            yield return Shot("01-after");
+            var row = frame.content.GetComponentsInChildren<TabletListRow>().FirstOrDefault();
+            if (row != null) row.onClick();
+            yield return null;
+            // Show the selected row and its swap list from the top.
+            frame.scroll.verticalNormalizedPosition = 1f;
+            yield return null;
+            yield return Shot("04-replace");
+            Click("Undo");
+            yield return null;
+
+            // 03: two favorite types, then Fill.
+            Chip("TOOL").onClick.Invoke();
+            yield return null;
+            Chip("MATERIAL").onClick.Invoke();
+            yield return null;
+            yield return Shot("03-types-before");
+            Click("Fill");
+            yield return null;
+            yield return Shot("03-types-after");
+            Click("Undo");
+            yield return null;
+            setting.Set("");
+            Clear();
+
+            // 02: more goods than the counter holds.
+            Buyer(3000, "MATERIAL");
+            Many("scrap_metal", 16);
+            Many("wire", 8);
+            Many("common_electronic", 6);
+            ui.OpenUI();
+            yield return null;
+            Click("Fill");
+            yield return null;
+            yield return Shot("02-passes");
+            Click("Undo");
+            yield return null;
+            Clear();
+
+            // 05: goods inside a bag, a recycler's output and a packing tool.
+            Buyer(250, "MATERIAL");
+            var bag = Add("backpack_small");
+            var pocket = (GameGridInventory)bag.contentWindow.childElement;
+            Add("common_electronic", pocket);
+            Add("common_electronic", pocket);
+            var recycler = Add("recycler");
+            var output = (GameGridInventory)((MachineryIntake)((MachineryPanelRow)recycler.contentWindow.childElement)
+                .GetPanel("output").content).content;
+            Add("wire", output);
+            Add("wire", output);
+            var tool = Add(MaterialCompactorHelper.SCRAP_COMPACTOR_ID);
+            var kind = MaterialCompactorHelper.KindOfToolFor(tool, MaterialCompactorHelper.SCRAP_METAL_ID);
+            // Fourteen units. Better Junker QoL moves a full block of twenty out of its tool.
+            for (int i = 0; i < 14; i++) MaterialCompactorHelper.TryPackUnit(tool, kind, 10);
+            ItemMouseDoubleClickHandler.current.OpenContentAction(bag, new Vector2(500, 1800));
+            ItemMouseDoubleClickHandler.current.OpenContentAction(recycler, new Vector2(500, 1200));
+            ItemMouseDoubleClickHandler.current.OpenContentAction(tool, new Vector2(500, 600));
+            ui.OpenUI();
+            yield return null;
+            yield return Shot("05-before");
+            Click("Fill");
+            yield return null;
+            yield return Shot("05-after-open");
+            // The windows cover the counter, so close them for the counter picture.
+            bag.CloseContentWindow();
+            recycler.CloseContentWindow();
+            tool.CloseContentWindow();
+            yield return null;
+            yield return Shot("05-after");
+            Click("Undo");
+            yield return null;
+            yield return new WaitForSeconds(1f);
+        }
+        finally
+        {
+            setting.Set(before);
+        }
     }
 
     private void Finish(string result)

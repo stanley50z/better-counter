@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Manifest>
+  <ID>better_counter_test</ID>
+  <Name>Better Counter Tests (dev only)</Name>
+  <Author>stanley50z</Author>
+  <ModVersion>1.0.0</ModVersion>
+  <Description>Only when run.flag is present, start a disposable new game, test the negotiation tablet, remove that test slot and quit. Results go in ModData/better_counter_test. Never needed for normal play.</Description>
+  <GameVersions><Version>1.0.1</Version></GameVersions>
+  <Prerequisites />
+  <Assemblies><Assembly>BetterCounterTest.dll</Assembly></Assemblies>
+  <Capabilities><Capability>files</Capability></Capabilities>
+</Manifest>

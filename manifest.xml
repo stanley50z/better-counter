@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Manifest>
+  <ID>better_counter</ID>
+  <Name>Better Counter</Name>
+  <Author>stanley50z</Author>
+  <ModVersion>1.0.0</ModVersion>
+  <Description>Fill the sales counter from storage, compare replacements on the negotiation tablet and undo moves before selling. Prioritizes clearing storage. May offer stolen goods to non-security buyers. Never automatically completes a sale. Item locations persist normally.</Description>
+  <GameVersions><Version>1.0.1</Version></GameVersions>
+  <Prerequisites />
+  <Assemblies><Assembly>BetterCounter.dll</Assembly></Assemblies>
+  <Capabilities />
+</Manifest>

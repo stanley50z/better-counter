@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../local.props" Condition="Exists('../local.props')" />
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <OutputType>Exe</OutputType>
+    <GameDir Condition="'$(GameDir)' == ''">$(PROBABLY_STOLEN_DIR)</GameDir>
+    <Managed>$(GameDir)/Probably Stolen_Data/Managed</Managed>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="InGame/**" />
+    <None Remove="InGame/**" />
+    <PackageReference Include="Lib.Harmony" Version="2.4.2" />
+    <ProjectReference Include="../BetterCounter.csproj" />
+    <AssemblyMetadata Include="GameDir" Value="$(GameDir)" />
+    <Reference Include="Assembly-CSharp;UnityEngine.CoreModule;UnityEngine;UnityEngine.UI;Unity.TextMeshPro">
+      <HintPath>$(Managed)/%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>
